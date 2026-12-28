@@ -133,20 +133,25 @@
   }
 
   // Must be called from inside a user gesture (e.g. the Start tap).
+  // Fully guarded: audio unlock must never block the timer from starting.
   function unlockAudio() {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-    const buf = audioCtx.createBuffer(1, 1, 22050);
-    const src = audioCtx.createBufferSource();
-    src.buffer = buf;
-    src.connect(audioCtx.destination);
-    src.start(0);
-    if (!silentAudio) {
-      silentAudio = new Audio(makeSilentWav());
-      silentAudio.loop = true;
-      silentAudio.volume = 0.01;
-    }
-    silentAudio.play().catch(() => {});
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const buf = audioCtx.createBuffer(1, 1, 22050);
+      const src = audioCtx.createBufferSource();
+      src.buffer = buf;
+      src.connect(audioCtx.destination);
+      src.start(0);
+    } catch (e) {}
+    try {
+      if (!silentAudio) {
+        silentAudio = new Audio(makeSilentWav());
+        silentAudio.loop = true;
+        silentAudio.volume = 0.01;
+      }
+      silentAudio.play().catch(() => {});
+    } catch (e) {}
   }
 
   function beep(freq = 880, dur = 150) {
