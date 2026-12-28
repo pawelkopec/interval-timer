@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Interval Timer</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, sans-serif;
+    background: #1a1a2e;
+    color: #eee;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .app {
+    width: 100%;
+    max-width: 360px;
+    padding: 24px;
+    text-align: center;
+  }
+  h1 { font-size: 1.3rem; margin-bottom: 20px; font-weight: 600; }
+  .phase {
+    font-size: 1.1rem;
+    text-transform: uppercase;
+    letter-spacing: 2px;
+    margin-bottom: 8px;
+    color: #a0a0c0;
+  }
+  .time {
+    font-size: 5rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    margin-bottom: 8px;
+  }
+  .round { color: #a0a0c0; margin-bottom: 24px; }
+  .controls { display: flex; gap: 10px; justify-content: center; margin-bottom: 28px; }
+  button {
+    font-size: 1rem;
+    padding: 12px 20px;
+    border: none;
+    border-radius: 8px;
+    background: #16213e;
+    color: #eee;
+    cursor: pointer;
+    flex: 1;
+  }
+  button.primary { background: #0f9d58; }
+  button:active { transform: scale(0.97); }
+  .settings { display: grid; gap: 12px; text-align: left; }
+  .field { display: flex; justify-content: space-between; align-items: center; }
+  .field label { color: #a0a0c0; }
+  .field input {
+    width: 90px;
+    padding: 8px;
+    font-size: 1rem;
+    border: 1px solid #333;
+    border-radius: 6px;
+    background: #16213e;
+    color: #eee;
+    text-align: center;
+  }
+  body.work { background: #16213e; }
+  body.work .time { color: #ff5370; }
+  body.rest .time { color: #0f9d58; }
+</style>
+</head>
+<body>
+<div class="app">
+  <h1>Interval Timer</h1>
+  <div class="phase" id="phase">Ready</div>
+  <div class="time" id="time">00:00</div>
+  <div class="round" id="round">Round 0 / 0</div>
+
+  <div class="controls">
+    <button class="primary" id="startBtn">Start</button>
+    <button id="resetBtn">Reset</button>
+  </div>
+
+  <div class="settings">
+    <div class="field">
+      <label>Work (sec)</label>
+      <input type="number" id="workInput" value="30" min="1">
+    </div>
+    <div class="field">
+      <label>Rest (sec)</label>
+      <input type="number" id="restInput" value="15" min="1">
+    </div>
+    <div class="field">
+      <label>Rounds</label>
+      <input type="number" id="roundsInput" value="8" min="1">
+    </div>
+  </div>
+</div>
+
+<script>
+  const phaseEl = document.getElementById('phase');
+  const timeEl = document.getElementById('time');
+  const roundEl = document.getElementById('round');
+  const startBtn = document.getElementById('startBtn');
+  const resetBtn = document.getElementById('resetBtn');
+  const workInput = document.getElementById('workInput');
+  const restInput = document.getElementById('restInput');
+  const roundsInput = document.getElementById('roundsInput');
+
+  let timer = null;
+  let running = false;
+  let phase = 'work';     // 'prep' | 'work' | 'rest'
+  let remaining = 0;
+  let round = 0;
+  let totalRounds = 0;
+
+  let audioCtx = null;
+  function beep(freq = 880, dur = 150) {
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const ctx = audioCtx;
+      if (ctx.state === 'suspended') ctx.resume();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.value = freq;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      gain.gain.setValueAtTime(1.0, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur / 1000);
+      osc.stop(ctx.currentTime + dur / 1000);
+    } catch (e) {}
+  }
+
+  function fmt(s) {
+    const m = Math.floor(s / 60);
+    const sec = s % 60;
+    return String(m).padStart(2, '0') + ':' + String(sec).padStart(2, '0');
+  }
+
+  function render() {
+    timeEl.textContent = fmt(remaining);
+    roundEl.textContent = 'Round ' + round + ' / ' + totalRounds;
+    const labels = { prep: 'Get Ready', work: 'Work', rest: 'Rest' };
+    phaseEl.textContent = running ? labels[phase] : 'Ready';
+    document.body.className = running ? (phase === 'prep' ? 'rest' : phase) : '';
+  }
+
+  function start() {
+    if (running) { pause(); return; }
+    if (round === 0) {
+      totalRounds = parseInt(roundsInput.value) || 1;
+      round = 1;
+      phase = 'prep';
+      remaining = 3;
+    }
+    running = true;
+    startBtn.textContent = 'Pause';
+    render();
+    timer = setInterval(tick, 1000);
+  }
+
+  function pause() {
+    running = false;
+    startBtn.textContent = 'Start';
+    clearInterval(timer);
+    render();
+  }
+
+  function tick() {
+    remaining--;
+    if (remaining < 0) {
+      if (phase === 'prep') {
+        phase = 'work';
+        remaining = parseInt(workInput.value) || 1;
+        beep(880, 250);
+      } else if (phase === 'work') {
+        // last round has no rest -> finish straight after work
+        if (round >= totalRounds) {
+          finish();
+          return;
+        }
+        phase = 'rest';
+        remaining = parseInt(restInput.value) || 1;
+        beep(440, 250);
+      } else {
+        round++;
+        phase = 'work';
+        remaining = parseInt(workInput.value) || 1;
+        beep(880, 250);
+      }
+    } else if (remaining > 0 && remaining <= 3) {
+      // countdown beeps for the final 3 seconds of a section
+      beep(660, 120);
+    }
+    render();
+  }
+
+  function finish() {
+    clearInterval(timer);
+    running = false;
+    startBtn.textContent = 'Start';
+    phaseEl.textContent = 'Done!';
+    timeEl.textContent = '00:00';
+    document.body.className = '';
+    beep(1040, 400);
+    round = 0;
+  }
+
+  function reset() {
+    clearInterval(timer);
+    running = false;
+    phase = 'work';
+    round = 0;
+    totalRounds = 0;
+    remaining = 0;
+    startBtn.textContent = 'Start';
+    render();
+  }
+
+  startBtn.addEventListener('click', start);
+  resetBtn.addEventListener('click', reset);
+
+  reset();
+</script>
+</body>
+</html>
