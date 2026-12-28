@@ -111,9 +111,8 @@
   const audioStatus = document.getElementById('audioStatus');
 
   function setStatus(msg) {
-    const state = audioCtx ? audioCtx.state : 'none';
     const silent = silentAudio ? (silentAudio.paused ? 'paused' : 'playing') : 'none';
-    audioStatus.textContent = 'ctx: ' + state + ' | silentWav: ' + silent + '\n' + msg;
+    audioStatus.textContent = 'mode: html-audio | silentWav: ' + silent + '\n' + msg;
   }
 
   let timer = null;
@@ -123,42 +122,65 @@
   let round = 0;
   let totalRounds = 0;
 
-  let audioCtx = null;
   let silentAudio = null;
+  const toneCache = {};
+  // Beep tones actually used by the timer: [freq, durationMs].
+  const TONES = [[880, 250], [440, 250], [660, 120], [1040, 400]];
 
-  // Build a short silent WAV so iOS routes audio to the ring-independent
-  // "playback" session, letting WebAudio play even with the silent switch on.
-  function makeSilentWav() {
-    const rate = 8000, secs = 0.5;
-    const samples = Math.floor(rate * secs);   // 8-bit mono; silence = 128
-    const dataLen = samples;
-    const bytes = new Uint8Array(44 + dataLen);
+  // Synthesize a short tone as an 8-bit mono WAV and wrap it in an <audio>
+  // element. Web Audio is unavailable on some iOS setups (Lockdown Mode,
+  // content blockers), but HTML <audio> plays everywhere.
+  function toneAudio(freq, durMs) {
+    const key = freq + '_' + durMs;
+    if (toneCache[key]) return toneCache[key];
+    const rate = 8000;
+    const n = Math.max(1, Math.floor(rate * durMs / 1000));
+    const bytes = new Uint8Array(44 + n);
     const dv = new DataView(bytes.buffer);
     const str = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
-    str(0, 'RIFF'); dv.setUint32(4, 36 + dataLen, true); str(8, 'WAVE');
+    str(0, 'RIFF'); dv.setUint32(4, 36 + n, true); str(8, 'WAVE');
     str(12, 'fmt '); dv.setUint32(16, 16, true);
     dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
     dv.setUint32(24, rate, true); dv.setUint32(28, rate, true);
     dv.setUint16(32, 1, true); dv.setUint16(34, 8, true);
-    str(36, 'data'); dv.setUint32(40, dataLen, true);
-    for (let i = 0; i < dataLen; i++) dv.setUint8(44 + i, 128);  // 128 = silence for 8-bit PCM
+    str(36, 'data'); dv.setUint32(40, n, true);
+    const fade = Math.min(n / 2, rate * 0.005);  // 5ms fade in/out, no clicks
+    for (let i = 0; i < n; i++) {
+      let env = 1;
+      if (i < fade) env = i / fade;
+      else if (i > n - fade) env = (n - i) / fade;
+      const s = Math.sin(2 * Math.PI * freq * i / rate) * env * 100;
+      dv.setUint8(44 + i, 128 + Math.round(s));
+    }
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    const a = new Audio('data:audio/wav;base64,' + btoa(bin));
+    a.preload = 'auto';
+    toneCache[key] = a;
+    return a;
+  }
+
+  function makeSilentWav() {
+    const rate = 8000, n = Math.floor(rate * 0.5);
+    const bytes = new Uint8Array(44 + n);
+    const dv = new DataView(bytes.buffer);
+    const str = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+    str(0, 'RIFF'); dv.setUint32(4, 36 + n, true); str(8, 'WAVE');
+    str(12, 'fmt '); dv.setUint32(16, 16, true);
+    dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+    dv.setUint32(24, rate, true); dv.setUint32(28, rate, true);
+    dv.setUint16(32, 1, true); dv.setUint16(34, 8, true);
+    str(36, 'data'); dv.setUint32(40, n, true);
+    for (let i = 0; i < n; i++) dv.setUint8(44 + i, 128);
     let bin = '';
     for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
     return 'data:audio/wav;base64,' + btoa(bin);
   }
 
-  // Must be called from inside a user gesture (e.g. the Start tap).
-  // Fully guarded: audio unlock must never block the timer from starting.
+  // Must run inside a user gesture (the Start / Test tap). iOS grants each
+  // <audio> element playback only after it is played once during a gesture,
+  // so prime every tone here by playing it muted.
   function unlockAudio() {
-    try {
-      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      if (audioCtx.state === 'suspended') audioCtx.resume();
-      const buf = audioCtx.createBuffer(1, 1, 22050);
-      const src = audioCtx.createBufferSource();
-      src.buffer = buf;
-      src.connect(audioCtx.destination);
-      src.start(0);
-    } catch (e) {}
     try {
       if (!silentAudio) {
         silentAudio = new Audio(makeSilentWav());
@@ -167,24 +189,25 @@
       }
       silentAudio.play().catch(() => {});
     } catch (e) {}
+    TONES.forEach(([f, d]) => {
+      try {
+        const a = toneAudio(f, d);
+        a.muted = true;
+        const p = a.play();
+        if (p && p.then) p.then(() => { a.pause(); a.currentTime = 0; a.muted = false; }).catch(() => { a.muted = false; });
+        else { a.pause(); a.currentTime = 0; a.muted = false; }
+      } catch (e) {}
+    });
   }
 
   function beep(freq = 880, dur = 150) {
     try {
-      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      const ctx = audioCtx;
-      if (ctx.state === 'suspended') ctx.resume();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'square';
-      osc.frequency.value = freq;
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      gain.gain.setValueAtTime(1.0, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur / 1000);
-      osc.stop(ctx.currentTime + dur / 1000);
-      setStatus('beep ok @ ' + freq + 'Hz, ctx.currentTime=' + ctx.currentTime.toFixed(2));
+      const a = toneAudio(freq, dur);
+      a.muted = false;
+      try { a.currentTime = 0; } catch (e) {}
+      const p = a.play();
+      if (p && p.catch) p.catch((e) => setStatus('play err: ' + (e && e.message ? e.message : e)));
+      setStatus('beep(html) @ ' + freq + 'Hz');
     } catch (e) {
       setStatus('beep ERROR: ' + (e && e.message ? e.message : e));
     }
