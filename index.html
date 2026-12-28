@@ -93,6 +93,9 @@
       <input type="number" id="roundsInput" value="8" min="1">
     </div>
   </div>
+
+  <button id="testBtn" style="margin-top:16px;width:100%;">Test Sound</button>
+  <div id="audioStatus" style="margin-top:10px;font-size:0.8rem;color:#a0a0c0;white-space:pre-line;">audio: not started</div>
 </div>
 
 <script>
@@ -104,6 +107,14 @@
   const workInput = document.getElementById('workInput');
   const restInput = document.getElementById('restInput');
   const roundsInput = document.getElementById('roundsInput');
+  const testBtn = document.getElementById('testBtn');
+  const audioStatus = document.getElementById('audioStatus');
+
+  function setStatus(msg) {
+    const state = audioCtx ? audioCtx.state : 'none';
+    const silent = silentAudio ? (silentAudio.paused ? 'paused' : 'playing') : 'none';
+    audioStatus.textContent = 'ctx: ' + state + ' | silentWav: ' + silent + '\n' + msg;
+  }
 
   let timer = null;
   let running = false;
@@ -173,7 +184,10 @@
       gain.gain.setValueAtTime(1.0, ctx.currentTime);
       gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur / 1000);
       osc.stop(ctx.currentTime + dur / 1000);
-    } catch (e) {}
+      setStatus('beep ok @ ' + freq + 'Hz, ctx.currentTime=' + ctx.currentTime.toFixed(2));
+    } catch (e) {
+      setStatus('beep ERROR: ' + (e && e.message ? e.message : e));
+    }
   }
 
   function fmt(s) {
@@ -265,6 +279,7 @@
 
   startBtn.addEventListener('click', start);
   resetBtn.addEventListener('click', reset);
+  testBtn.addEventListener('click', () => { unlockAudio(); beep(880, 300); });
 
   reset();
 </script>
