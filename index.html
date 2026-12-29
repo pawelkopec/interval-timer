@@ -190,6 +190,7 @@
       round = 1;
       phase = 'prep';
       remaining = 3;
+      beep(660, 120);   // first countdown beep for the "3" shown now
     }
     running = true;
     startBtn.textContent = 'Pause';
@@ -206,7 +207,7 @@
 
   function tick() {
     remaining--;
-    if (remaining < 0) {
+    if (remaining <= 0) {
       if (phase === 'prep') {
         phase = 'work';
         remaining = parseInt(workInput.value) || 1;
@@ -226,7 +227,7 @@
         remaining = parseInt(workInput.value) || 1;
         beep(880, 250);
       }
-    } else if (remaining > 0 && remaining <= 3) {
+    } else if (remaining <= 3) {
       // countdown beeps for the final 3 seconds of a section
       beep(660, 120);
     }
