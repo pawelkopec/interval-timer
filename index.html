@@ -111,7 +111,7 @@
   const audioStatus = document.getElementById('audioStatus');
 
   function setStatus(msg) {
-    audioStatus.textContent = 'mode: html-audio 16-bit\n' + msg;
+    audioStatus.textContent = 'mode: wav-file\n' + msg;
   }
 
   let timer = null;
@@ -121,43 +121,22 @@
   let round = 0;
   let totalRounds = 0;
 
+  // Real .wav files served over HTTP. Lockdown Mode blocks data: URI media
+  // and disables Web Audio, so beeps must come from actual file URLs loaded
+  // into <audio> elements. Being media elements, they also ignore the
+  // ring/silent switch. Keyed by frequency for compatibility with beep(freq).
+  const SOUND_SRC = {
+    880: 'beep-work.wav',
+    440: 'beep-rest.wav',
+    660: 'beep-tick.wav',
+    1040: 'beep-done.wav'
+  };
   const toneCache = {};
-  // Beep tones actually used by the timer: [freq, durationMs]. 300ms is the
-  // Test Sound tone, so it gets primed too.
-  const TONES = [[880, 250], [440, 250], [660, 120], [1040, 400], [880, 300]];
-
-  // Synthesize a short tone as a 16-bit mono WAV wrapped in an <audio>
-  // element. Web Audio is unavailable on some iOS setups (Lockdown Mode,
-  // content blockers); HTML <audio> works and, being a media element, also
-  // ignores the ring/silent switch. 16-bit PCM because iOS rejects 8-bit.
-  function toneAudio(freq, durMs) {
-    const key = freq + '_' + durMs;
-    if (toneCache[key]) return toneCache[key];
-    const rate = 22050;
-    const n = Math.max(1, Math.floor(rate * durMs / 1000));
-    const dataLen = n * 2;
-    const bytes = new Uint8Array(44 + dataLen);
-    const dv = new DataView(bytes.buffer);
-    const str = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
-    str(0, 'RIFF'); dv.setUint32(4, 36 + dataLen, true); str(8, 'WAVE');
-    str(12, 'fmt '); dv.setUint32(16, 16, true);
-    dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);        // PCM, mono
-    dv.setUint32(24, rate, true); dv.setUint32(28, rate * 2, true);
-    dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);       // blockAlign, bits
-    str(36, 'data'); dv.setUint32(40, dataLen, true);
-    const fade = Math.min(n / 2, rate * 0.005);  // 5ms fade in/out, no clicks
-    for (let i = 0; i < n; i++) {
-      let env = 1;
-      if (i < fade) env = i / fade;
-      else if (i > n - fade) env = (n - i) / fade;
-      const s = Math.sin(2 * Math.PI * freq * i / rate) * env * 0.6;
-      dv.setInt16(44 + i * 2, Math.round(s * 32767), true);
-    }
-    let bin = '';
-    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-    const a = new Audio('data:audio/wav;base64,' + btoa(bin));
+  function toneAudio(freq) {
+    if (toneCache[freq]) return toneCache[freq];
+    const a = new Audio(SOUND_SRC[freq] || SOUND_SRC[880]);
     a.preload = 'auto';
-    toneCache[key] = a;
+    toneCache[freq] = a;
     return a;
   }
 
@@ -165,9 +144,9 @@
   // <audio> element playback only after it is played once during a gesture,
   // so prime every tone here by playing it muted.
   function unlockAudio() {
-    TONES.forEach(([f, d]) => {
+    Object.keys(SOUND_SRC).forEach((f) => {
       try {
-        const a = toneAudio(f, d);
+        const a = toneAudio(f);
         a.muted = true;
         const p = a.play();
         if (p && p.then) p.then(() => { a.pause(); a.currentTime = 0; a.muted = false; }).catch(() => { a.muted = false; });
@@ -178,12 +157,12 @@
 
   function beep(freq = 880, dur = 150) {
     try {
-      const a = toneAudio(freq, dur);
+      const a = toneAudio(freq);
       a.muted = false;
       try { a.currentTime = 0; } catch (e) {}
       const p = a.play();
       if (p && p.catch) p.catch((e) => setStatus('play err: ' + (e && e.message ? e.message : e)));
-      setStatus('beep(html) @ ' + freq + 'Hz');
+      setStatus('beep(file) @ ' + freq + 'Hz');
     } catch (e) {
       setStatus('beep ERROR: ' + (e && e.message ? e.message : e));
     }
@@ -278,7 +257,7 @@
 
   startBtn.addEventListener('click', start);
   resetBtn.addEventListener('click', reset);
-  testBtn.addEventListener('click', () => { unlockAudio(); beep(880, 300); });
+  testBtn.addEventListener('click', () => { unlockAudio(); beep(880); });
 
   reset();
 </script>
