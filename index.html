@@ -93,9 +93,6 @@
       <input type="number" id="roundsInput" value="8" min="1">
     </div>
   </div>
-
-  <button id="testBtn" style="margin-top:16px;width:100%;">Test Sound</button>
-  <div id="audioStatus" style="margin-top:10px;font-size:0.8rem;color:#a0a0c0;white-space:pre-line;">audio: not started</div>
 </div>
 
 <script>
@@ -107,12 +104,6 @@
   const workInput = document.getElementById('workInput');
   const restInput = document.getElementById('restInput');
   const roundsInput = document.getElementById('roundsInput');
-  const testBtn = document.getElementById('testBtn');
-  const audioStatus = document.getElementById('audioStatus');
-
-  function setStatus(msg) {
-    audioStatus.textContent = 'mode: wav-file\n' + msg;
-  }
 
   let timer = null;
   let running = false;
@@ -149,6 +140,9 @@
       for (let k = 0; k < POOL_SIZE; k++) {
         const a = new Audio(SOUND_SRC[freq]);
         a.preload = 'auto';
+        // Rewind the moment it finishes, so the next play has no seek latency
+        // (an in-path currentTime=0 seek on iOS is slow and jittery).
+        a.addEventListener('ended', function () { try { a.currentTime = 0; } catch (e) {} });
         a.load();
         els.push(a);
       }
@@ -171,18 +165,12 @@
 
   function beep(freq) {
     const pool = pools[freq] || pools[880];
-    if (!pool) { setStatus('no pool'); return; }
+    if (!pool) return;
     const a = pool.els[pool.next];
     pool.next = (pool.next + 1) % pool.els.length;
-    try {
-      a.muted = false;
-      try { a.currentTime = 0; } catch (e) {}
-      const p = a.play();
-      if (p && p.catch) p.catch((e) => setStatus('play err: ' + (e && e.message ? e.message : e)));
-      setStatus('beep @ ' + freq + 'Hz');
-    } catch (e) {
-      setStatus('beep ERROR: ' + (e && e.message ? e.message : e));
-    }
+    // No currentTime reset here: the element is already rewound (fresh or by
+    // its 'ended' handler), so play() starts the tone immediately.
+    try { a.play(); } catch (e) {}
   }
 
   buildPools();   // start fetching the files immediately on page load
@@ -277,7 +265,7 @@
 
   startBtn.addEventListener('click', start);
   resetBtn.addEventListener('click', reset);
-  testBtn.addEventListener('click', () => { unlockAudio(); beep(880); });
+
 
   reset();
 </script>
