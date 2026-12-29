@@ -121,53 +121,76 @@
   let round = 0;
   let totalRounds = 0;
 
-  // Real .wav files served over HTTP. Lockdown Mode blocks data: URI media
-  // and disables Web Audio, so beeps must come from actual file URLs loaded
-  // into <audio> elements. Being media elements, they also ignore the
-  // ring/silent switch. Keyed by frequency for compatibility with beep(freq).
+  // Lockdown Mode disables Web Audio and blocks data: URI media, so beeps are
+  // real .m4a (AAC) files played through <audio> elements. The ONLY way to
+  // get them in sync: fully load and decode every element up front, during
+  // the Start tap, so play() later is instant. A fresh/cloned element loads
+  // lazily and all the beeps fire together when they finally decode -- which
+  // is exactly the bug we are avoiding here.
+  //
+  // Each sound gets a small pool of preloaded elements; beep() round-robins
+  // through the pool so two beeps never fight over one element.
   const SOUND_SRC = {
-    880: 'beep-work.m4a',
-    440: 'beep-rest.m4a',
-    660: 'beep-tick.m4a',
-    1040: 'beep-done.m4a'
+    660: 'beep-tick.m4a',   // countdown
+    880: 'beep-work.m4a',   // work start
+    440: 'beep-rest.m4a',   // rest start
+    1040: 'beep-done.m4a'   // finished
   };
-  const toneCache = {};
-  function toneAudio(freq) {
-    if (toneCache[freq]) return toneCache[freq];
-    const a = new Audio(SOUND_SRC[freq] || SOUND_SRC[880]);
-    a.preload = 'auto';
-    toneCache[freq] = a;
-    return a;
+  const POOL_SIZE = 3;
+  const pools = {};         // freq -> { els: [Audio...], next: 0 }
+  let audioReady = false;
+
+  // Build and start loading every element. Safe to call before any gesture;
+  // decoding is finished off by unlockAudio()'s primed play.
+  function buildPools() {
+    for (const freq in SOUND_SRC) {
+      if (pools[freq]) continue;
+      const els = [];
+      for (let k = 0; k < POOL_SIZE; k++) {
+        const a = new Audio(SOUND_SRC[freq]);
+        a.preload = 'auto';
+        a.load();
+        els.push(a);
+      }
+      pools[freq] = { els: els, next: 0 };
+    }
   }
 
-  // Must run inside a user gesture (the Start / Test tap). iOS grants each
-  // <audio> element playback only after it is played once during a gesture,
-  // so prime every tone here by playing it muted.
+  // Must run inside a user gesture (the Start / Test tap). Playing each
+  // element once (muted) both grants iOS playback permission and forces the
+  // decode, so later beep() calls play instantly and on time.
   function unlockAudio() {
-    Object.keys(SOUND_SRC).forEach((f) => {
-      try {
-        const a = toneAudio(f);
-        a.muted = true;
-        const p = a.play();
-        if (p && p.then) p.then(() => { a.pause(); a.currentTime = 0; a.muted = false; }).catch(() => { a.muted = false; });
-        else { a.pause(); a.currentTime = 0; a.muted = false; }
-      } catch (e) {}
-    });
+    buildPools();
+    for (const freq in pools) {
+      pools[freq].els.forEach((a) => {
+        try {
+          a.muted = true;
+          const p = a.play();
+          if (p && p.then) p.then(() => { a.pause(); a.currentTime = 0; a.muted = false; }).catch(() => { a.muted = false; });
+          else { a.pause(); a.currentTime = 0; a.muted = false; }
+        } catch (e) {}
+      });
+    }
+    audioReady = true;
   }
 
-  function beep(freq = 880, dur = 150) {
+  function beep(freq) {
+    const pool = pools[freq] || pools[880];
+    if (!pool) { setStatus('no pool'); return; }
+    const a = pool.els[pool.next];
+    pool.next = (pool.next + 1) % pool.els.length;
     try {
-      // Clone a fresh node per beep. Re-triggering one element on iOS queues
-      // the plays and they drift behind the counter; independent nodes don't.
-      const node = toneAudio(freq).cloneNode();
-      node.muted = false;
-      const p = node.play();
+      a.muted = false;
+      try { a.currentTime = 0; } catch (e) {}
+      const p = a.play();
       if (p && p.catch) p.catch((e) => setStatus('play err: ' + (e && e.message ? e.message : e)));
-      setStatus('beep(file) @ ' + freq + 'Hz');
+      setStatus('beep @ ' + freq + 'Hz');
     } catch (e) {
       setStatus('beep ERROR: ' + (e && e.message ? e.message : e));
     }
   }
+
+  buildPools();   // start fetching the files immediately on page load
 
   function fmt(s) {
     const m = Math.floor(s / 60);
