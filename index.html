@@ -157,10 +157,11 @@
 
   function beep(freq = 880, dur = 150) {
     try {
-      const a = toneAudio(freq);
-      a.muted = false;
-      try { a.currentTime = 0; } catch (e) {}
-      const p = a.play();
+      // Clone a fresh node per beep. Re-triggering one element on iOS queues
+      // the plays and they drift behind the counter; independent nodes don't.
+      const node = toneAudio(freq).cloneNode();
+      node.muted = false;
+      const p = node.play();
       if (p && p.catch) p.catch((e) => setStatus('play err: ' + (e && e.message ? e.message : e)));
       setStatus('beep(file) @ ' + freq + 'Hz');
     } catch (e) {
