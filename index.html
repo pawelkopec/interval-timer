@@ -138,7 +138,7 @@
   };
   const POOL_SIZE = 3;
   const pools = {};         // freq -> { els: [Audio...], next: 0 }
-  let audioReady = false;
+  let unlockEl = null;      // dedicated element just for the gesture unlock
 
   // Build and start loading every element. Safe to call before any gesture;
   // decoding is finished off by unlockAudio()'s primed play.
@@ -156,22 +156,17 @@
     }
   }
 
-  // Must run inside a user gesture (the Start / Test tap). Playing each
-  // element once (muted) both grants iOS playback permission and forces the
-  // decode, so later beep() calls play instantly and on time.
+  // Must run inside a user gesture (the Start / Test tap). One muted play on a
+  // throwaway element grants the whole page audio permission on iOS; the pool
+  // elements then play freely. We deliberately do NOT touch the pool here, so
+  // a beep fired in the same tap can't be paused by a stray prime callback.
   function unlockAudio() {
     buildPools();
-    for (const freq in pools) {
-      pools[freq].els.forEach((a) => {
-        try {
-          a.muted = true;
-          const p = a.play();
-          if (p && p.then) p.then(() => { a.pause(); a.currentTime = 0; a.muted = false; }).catch(() => { a.muted = false; });
-          else { a.pause(); a.currentTime = 0; a.muted = false; }
-        } catch (e) {}
-      });
-    }
-    audioReady = true;
+    try {
+      if (!unlockEl) { unlockEl = new Audio(SOUND_SRC[660]); unlockEl.muted = true; }
+      const p = unlockEl.play();
+      if (p && p.then) p.then(() => { unlockEl.pause(); unlockEl.currentTime = 0; }).catch(() => {});
+    } catch (e) {}
   }
 
   function beep(freq) {
